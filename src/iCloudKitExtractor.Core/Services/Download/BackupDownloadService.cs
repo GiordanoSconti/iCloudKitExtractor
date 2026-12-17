@@ -252,6 +252,20 @@ public sealed class BackupDownloadService
         return env is not ("0" or "false" or "False" or "FALSE" or "off" or "OFF" or "no" or "NO");
     }
 
+    /// <summary>
+    /// File per segmento auth→download dentro un fileList (default 432 = 3 wave ×144).
+    /// Ogni segmento: PrivilegedBatch → authorizeGet/edge, poi il successivo: i file
+    /// partono dopo le prime wave invece che a fine auth dell'intero fileList.
+    /// <c>IKE_FL_AUTH_SEGMENT=0</c> = comportamento storico (auth dell'intero fileList prima).
+    /// </summary>
+    internal static int ResolveFlistAuthSegmentSize()
+    {
+        var env = Environment.GetEnvironmentVariable("IKE_FL_AUTH_SEGMENT");
+        if (int.TryParse(env, out var n) && n >= 0 && n <= 100_000)
+            return n;
+        return 432;
+    }
+
     internal static int ResolveCloneParallelism()
     {
         var env = Environment.GetEnvironmentVariable("IKE_CLONE_PARALLELISM");
@@ -895,6 +909,10 @@ public sealed class BackupDownloadService
             // Denominatore UI = MMCS Asset dello snapshot (Domain inventory), non n° di FL.
             // Cresce solo se i flist pianificano più path di quanto dichiarato.
             catalogAssets = declared.Assets > 0 ? declared.Assets : 0;
+            // Download selettivo: il totale viene dai fileList pianificati (pre-pass sotto),
+            // non dai conteggi cumulativi N: che possono sovrastimare.
+            if (selectiveDomains is not null)
+                catalogAssets = 0;
             if (maxFiles < int.MaxValue && catalogAssets > 0)
                 catalogAssets = Math.Min(catalogAssets, maxFiles);
             estimatedTotal = catalogAssets;
@@ -937,6 +955,51 @@ public sealed class BackupDownloadService
                 });
             if (_uiBytesTotal > 0)
                 log?.Report($"  snapshot size estimate: {_uiBytesTotal:N0} B (ETA on bytes)");
+
+            // Download selettivo: pochi fileList → scaricali e pianificali subito, così il
+            // totale file è esatto prima del primo download. I domain task li riusano.
+            var prefetchedFl = new HashSet<string>(StringComparer.Ordinal);
+            if (selectiveDomains is not null && flAssets.Count > 0)
+            {
+                var selectivePlanned = 0;
+                var preIdx = 0;
+                foreach (var flPre in flAssets)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    preIdx++;
+                    progress?.Report(new DownloadProgressReport
+                    {
+                        Status = FormatSnapshotStatus($" reading fileList {preIdx}/{flTotal}…"),
+                        SnapshotLabel = _uiSnapshotLabel,
+                        AppendToLog = false,
+                    });
+                    if (!await ProcessOneAsync(flPre, "FL", preIdx, flTotal, 0, 1)
+                            .ConfigureAwait(false))
+                        continue;
+                    prefetchedFl.Add(AssetDownloadKey(flPre));
+                    var preDb = ResolveFlistDbPath(workDir, flPre);
+                    if (!File.Exists(preDb))
+                        continue;
+                    selectivePlanned += FlistDownloadPlanBuilder.BuildBatchFromDb(
+                        preDb,
+                        workDir,
+                        enFetch,
+                        new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                        null,
+                        _activeDevicePrefix4).Count;
+                }
+
+                if (maxFiles < int.MaxValue)
+                    selectivePlanned = Math.Min(selectivePlanned, maxFiles);
+                log?.Report(
+                    $"Selective download: {prefetchedFl.Count:N0}/{flTotal:N0} fileList read → " +
+                    $"{selectivePlanned:N0} files planned (exact total for the selected domains)");
+                if (selectivePlanned > 0)
+                {
+                    estimatedTotal = selectivePlanned;
+                    ReportFilesDoneProgress(progress, 0, estimatedTotal);
+                }
+            }
 
             var flIndex = 0;
             var domainTasks = new List<Task>(flTotal);
@@ -1504,7 +1567,8 @@ public sealed class BackupDownloadService
                             AppendToLog = false,
                         });
 
-                    var flOk = await ProcessOneAsync(
+                    var flOk = prefetchedFl.Contains(AssetDownloadKey(flAsset))
+                        || await ProcessOneAsync(
                         flAsset, "FL", flIndex, flTotal, filesDone,
                         Math.Max(Math.Max(filesDenom, catalogAssets), 1))
                         .ConfigureAwait(false);
@@ -1900,6 +1964,31 @@ public sealed class BackupDownloadService
                             .ConfigureAwait(false);
                     }
 
+                    // Streaming auth→download: il fileList è processato a segmenti, così un
+                    // dominio da migliaia di file non resta fermo in PrivilegedBatch prima del
+                    // primo download. Il corpo del ciclo (non re-indentato) è il flusso storico
+                    // applicato a needDownload = segmento corrente.
+                    var needDownloadAll = needDownload;
+                    var authSegment = ResolveFlistAuthSegmentSize();
+                    if (authSegment <= 0 || authSegment >= needDownloadAll.Count)
+                        authSegment = Math.Max(needDownloadAll.Count, 1);
+                    var authSegmentTotal = (needDownloadAll.Count + authSegment - 1) / authSegment;
+                    var flMmcsSessionStarted = false;
+                    for (var authSegOff = 0; authSegOff < needDownloadAll.Count; authSegOff += authSegment)
+                    {
+                    ct.ThrowIfCancellationRequested();
+                    needDownload = authSegmentTotal <= 1
+                        ? needDownloadAll
+                        : needDownloadAll.GetRange(
+                            authSegOff,
+                            Math.Min(authSegment, needDownloadAll.Count - authSegOff));
+                    if (authSegmentTotal > 1)
+                    {
+                        log?.Report(
+                            $"  FL{flIndex} auth segment {authSegOff / authSegment + 1}/{authSegmentTotal}: " +
+                            $"{needDownload.Count} files (of {needDownloadAll.Count})");
+                    }
+
                     await AttachFlistAuthFromCachesAsync(needDownload, readyAssets, log)
                         .ConfigureAwait(false);
                     await GlobalFlistAuthGate.WaitAsync(ct).ConfigureAwait(false);
@@ -2107,9 +2196,18 @@ public sealed class BackupDownloadService
 
                     // Cloni già in coda copia (prima dell'auth); qui resta solo MMCS.
                     if (readyBatch.Count == 0)
-                        return;
+                    {
+                        // Segmento unico: uscita storica. Più segmenti: passa al successivo.
+                        if (authSegmentTotal <= 1)
+                            return;
+                        continue;
+                    }
 
-                    //  cache MMCS isolata per FL — wipe a domain_end.
+                    //  cache MMCS isolata per FL — wipe a domain_end. Una sola per fileList,
+                    // condivisa da tutti i segmenti (chunk/pending restano nella stessa sessione).
+                    if (!flMmcsSessionStarted)
+                    {
+                    flMmcsSessionStarted = true;
                     var flCacheSafe = SanitizeFlCacheFolderName(
                         flAsset.RecordName, flIndex);
                     var flCacheDir = Path.Combine(workDir, "mmcs_cache", flCacheSafe);
@@ -2147,6 +2245,7 @@ public sealed class BackupDownloadService
                         }
                         catch { /* ignore */ }
                         // #endregion
+                    }
                     }
 
                     // PrepareFiles: ck::Record BackupAsset già owned prima di AG/FillFord.
@@ -2451,6 +2550,8 @@ public sealed class BackupDownloadService
                             }
                         }
                     }
+                    }
+                    needDownload = needDownloadAll;
 
                     // Chiudi i pending di questo domain prima di domain_end.
                     await DrainMmcsPendingUntilIdleAsync(
@@ -9853,7 +9954,8 @@ public sealed class BackupDownloadService
 
         // Domini grandi: wave di seed (PB chunk=12). Cap più alto → meno refresh Anisette.
         const int waveSeedCap = 144; // 12 chunk × 12 (ex 96 con PB×24)
-        const int maxWaves = 64;
+        // Budget wave proporzionale ai seed (64 fisso lasciava senza auth i fileList > 9.216 file).
+        var maxWaves = Math.Max(64, (seeds.Count + waveSeedCap - 1) / waveSeedCap * 2 + 8);
         var pendingSeeds = seeds;
         var fetched = new List<BackupAsset>();
         byte[]? payload = null;
