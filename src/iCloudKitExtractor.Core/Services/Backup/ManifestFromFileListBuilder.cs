@@ -29,7 +29,8 @@ public static class ManifestFromFileListBuilder
         IReadOnlyDictionary<string, string>? domainByFileListSignature = null,
         IProgress<string>? log = null,
         CancellationToken ct = default,
-        string? cleanBackupDirectory = null)
+        string? cleanBackupDirectory = null,
+        IReadOnlySet<string>? domainFilter = null)
     {
         Directory.CreateDirectory(workDirectory);
         var cleanDir = cleanBackupDirectory
@@ -67,6 +68,10 @@ public static class ManifestFromFileListBuilder
                 skippedDomain++;
                 continue;
             }
+
+            // Download selettivo: flist di altri domini rimasti in tmp/ non entrano nel Manifest.
+            if (domainFilter is not null && !domainFilter.Contains(domain.Trim()))
+                continue;
 
             domainsUsed.Add(domain);
             var inventory = FileListSqliteParser.ParseInventory(dbPath);

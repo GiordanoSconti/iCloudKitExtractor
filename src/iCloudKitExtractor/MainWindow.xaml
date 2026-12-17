@@ -564,6 +564,17 @@
                                           VerticalAlignment="Center" Margin="0,0,12,6"
                                           IsChecked="False"
                                           ToolTip="Catalog only S:→M:→files + local Manifest.db (no file download)"/>
+                                <Button x:Name="SelectAppsButton" Content="Select apps…"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,6" IsEnabled="False" Click="SelectAppsButton_Click"
+                                        ToolTip="Selective download: reads the domain list (names and counts) of the selected snapshot from the N: records, then lets you tick the app domains to download. Only the fileLists, Ford records and chunks of the ticked domains are fetched."/>
+                                <TextBlock x:Name="SelectedAppsText" Text="Apps: all domains"
+                                           VerticalAlignment="Center" Margin="0,0,8,6"
+                                           Style="{StaticResource HintTextStyle}"/>
+                                <Button x:Name="ClearAppsButton" Content="Clear"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,12,6" Visibility="Collapsed" Click="ClearAppsButton_Click"
+                                        ToolTip="Clear the app selection and go back to a full backup download."/>
                                 <CheckBox x:Name="QuietLogCheckBox" Content="Errors only"
                                           VerticalAlignment="Center" Margin="0,0,12,6"
                                           IsChecked="True"

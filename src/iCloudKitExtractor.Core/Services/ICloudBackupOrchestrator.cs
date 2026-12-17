@@ -251,6 +251,63 @@ public sealed class ICloudBackupOrchestrator
     }
 
     /// <summary>
+    /// Download selettivo, fase 1: elenca i domini dello snapshot dai record <c>N:</c>
+    /// (nome + conteggi) senza scaricare fileList né file. Stesso avvio di
+    /// <see cref="DownloadSnapshotAsync"/> (Prepare/Lock → catalogo → N:), poi stop.
+    /// <para>
+    /// Lavora in una cartella usa-e-getta <c>{outputRoot}/_domain-scan/{guid}</c> (fuori dalla
+    /// cartella device, altrimenti il Full-merge la vedrebbe come snapshot sibling) e la
+    /// rimuove a fine scansione: keybag e payload N: non restano su disco.
+    /// </para>
+    /// Lista vuota = catalogo classico <c>M:</c> (nessun fileList per dominio).
+    /// </summary>
+    public async Task<IReadOnlyList<BackupDomainInfo>> ScanSnapshotDomainsAsync(
+        ICloudSession session,
+        BackupDevice device,
+        BackupSnapshot snapshot,
+        string? outputRoot,
+        IProgress<DownloadProgressReport>? progress = null,
+        IProgress<string>? log = null,
+        CancellationToken ct = default)
+    {
+        var scanBase = Path.Combine(
+            string.IsNullOrWhiteSpace(outputRoot)
+                ? Path.Combine(Path.GetTempPath(), "iCloudKitExtractor")
+                : outputRoot.Trim(),
+            "_domain-scan");
+        var scanDirectory = Path.Combine(scanBase, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scanDirectory);
+        try
+        {
+            var job = new DownloadJob
+            {
+                Device = device,
+                Snapshot = snapshot,
+                OutputDirectory = scanDirectory,
+                EnableEscrowRecover = false,
+                DomainScanOnly = true,
+            };
+            await DownloadSnapshotAsync(session, job, progress, log, ct).ConfigureAwait(false);
+            return job.DiscoveredDomains;
+        }
+        finally
+        {
+            try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); }
+            catch { /* ignore */ }
+            try
+            {
+                Directory.Delete(scanDirectory, recursive: true);
+                if (!Directory.EnumerateFileSystemEntries(scanBase).Any())
+                    Directory.Delete(scanBase);
+            }
+            catch (Exception ex)
+            {
+                log?.Report($"  domain scan folder not removed ({scanDirectory}): {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
     /// Refresh mid-download. Soft: Client-Time. Su 401 (<paramref name="forceRemint"/>):
     /// 1) remint Anisette + ckAppInit (senza GrandSlam);
     /// 2) Relogin GrandSlam se soft fallisce e password in RAM;

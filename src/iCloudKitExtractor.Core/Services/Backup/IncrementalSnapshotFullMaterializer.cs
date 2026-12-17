@@ -28,7 +28,8 @@ public static class IncrementalSnapshotFullMaterializer
         string cleanBackupDirectory,
         string? deviceDirectory = null,
         IProgress<string>? log = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlySet<string>? domainFilter = null)
     {
         Directory.CreateDirectory(cleanBackupDirectory);
         var work = IkeBackupOutputPaths.ResolveSnapshotWorkDirectoryFromCleanBackup(
@@ -55,7 +56,7 @@ public static class IncrementalSnapshotFullMaterializer
 
         var fill = FillMissingShardsFromPriors(cleanBackupDirectory, priors, ct);
         var add = await AddMissingManifestRowsFromPriorsAsync(
-            cleanBackupDirectory, priors, log, ct).ConfigureAwait(false);
+            cleanBackupDirectory, priors, log, ct, domainFilter).ConfigureAwait(false);
 
         var filled = fill.Filled;
         var added = add.Added;
@@ -169,7 +170,8 @@ public static class IncrementalSnapshotFullMaterializer
         string cleanDir,
         IReadOnlyList<string> priorWorks,
         IProgress<string>? log,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlySet<string>? domainFilter = null)
     {
         var manifestPath = Path.Combine(cleanDir, "Manifest.db");
         Directory.CreateDirectory(cleanDir);
@@ -221,6 +223,13 @@ public static class IncrementalSnapshotFullMaterializer
                     continue;
 
                 var domain = r.IsDBNull(1) ? "" : r.GetString(1);
+                // Download selettivo: niente righe di altri domini da prior completi.
+                if (domainFilter is not null && !domainFilter.Contains(domain))
+                {
+                    seen.Remove(fid);
+                    continue;
+                }
+
                 var rel = r.IsDBNull(2) ? "" : r.GetString(2);
                 var flags = r.IsDBNull(3) ? 1 : r.GetInt32(3);
                 var plist = r.IsDBNull(4) ? Array.Empty<byte>() : (byte[])r.GetValue(4);

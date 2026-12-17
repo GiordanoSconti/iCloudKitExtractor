@@ -501,6 +501,28 @@ public sealed class BackupDownloadService
                 ct);
         }
 
+        if (job.DomainScanOnly)
+        {
+            // Download selettivo, fase 1: solo nomi/conteggi dai record N: (Domain).
+            // Nessun fileList, nessun file, nessun sidecar/hash manifest.
+            job.DiscoveredDomains.Clear();
+            job.DiscoveredDomains.AddRange(
+                BackupDomainFilter.Summarize(enFetch?.DomainRecords));
+            var scanApps = job.DiscoveredDomains.Count(static d => d.IsAppDomain);
+            log?.Report(
+                $"Domain scan: {job.DiscoveredDomains.Count:N0} domains " +
+                $"({scanApps:N0} app/group/plugin) from N: records " +
+                $"(catalog {catalog.Source})");
+            progress?.Report(new DownloadProgressReport
+            {
+                Status = $"Domain scan OK ({job.DiscoveredDomains.Count:N0} domains, " +
+                         $"{scanApps:N0} app)",
+                AssetsCompleted = 1,
+                AssetsTotal = 1
+            });
+            return;
+        }
+
         if (job.ManifestOnly)
         {
             await WriteItunesSidecarsAtEndOfSnapshotAsync(
@@ -543,6 +565,86 @@ public sealed class BackupDownloadService
         var readyAssets = assets
             .Where(static a => !a.RecordName.StartsWith("FL:", StringComparison.Ordinal))
             .ToList();
+
+        // Download selettivo per dominio: un fileList per Domain → basta scartare qui i
+        // fileList non scelti; i loro Asset (authorizeGet/Ford/chunk) non vengono mai chiesti.
+        var selectiveDomains = BackupDomainFilter.Normalize(job.DomainFilter);
+        if (selectiveDomains is not null)
+        {
+            if (!isModernCn)
+            {
+                throw new InvalidOperationException(
+                    $"Selective app download needs the modern :CN: catalog (one fileList per " +
+                    $"domain); this snapshot uses catalog '{catalog.Source}'. " +
+                    "Clear the app selection to download it in full.");
+            }
+
+            var selectiveSigMap = BuildDomainByFileListSignature(enFetch);
+            var flBeforeFilter = flAssets.Count;
+            var keptDomains = new HashSet<string>(StringComparer.Ordinal);
+            var flUnknownDomain = 0;
+            var flKept = new List<BackupAsset>(flAssets.Count);
+            foreach (var fl in flAssets)
+            {
+                var flDomain = ResolveFileListDomain(fl, selectiveSigMap);
+                if (string.IsNullOrWhiteSpace(flDomain))
+                {
+                    flUnknownDomain++;
+                    continue;
+                }
+
+                if (!selectiveDomains.Contains(flDomain.Trim()))
+                    continue;
+                keptDomains.Add(flDomain.Trim());
+                flKept.Add(fl);
+            }
+
+            flAssets = flKept;
+            var absentDomains = selectiveDomains
+                .Where(d => !keptDomains.Contains(d))
+                .OrderBy(static d => d, StringComparer.Ordinal)
+                .ToList();
+            log?.Report(
+                $"Selective download: {selectiveDomains.Count:N0} domains requested → " +
+                $"fileList {flAssets.Count:N0}/{flBeforeFilter:N0} kept " +
+                $"({keptDomains.Count:N0} domains in this snapshot" +
+                (flUnknownDomain > 0 ? $", {flUnknownDomain:N0} fileList without domain skipped" : "") +
+                ")");
+            if (absentDomains.Count > 0)
+            {
+                log?.Report(
+                    $"  not in this snapshot ({absentDomains.Count:N0}): " +
+                    string.Join(", ", absentDomains.Take(12)) +
+                    (absentDomains.Count > 12 ? ", …" : ""));
+            }
+
+            try
+            {
+                await File.WriteAllTextAsync(
+                    Path.Combine(snapshotRoot, "selective_download.json"),
+                    JsonSerializer.Serialize(
+                        new
+                        {
+                            note = "Partial acquisition: only the listed domains were downloaded " +
+                                   "from this snapshot. Manifest.db lists only these domains.",
+                            snapshot = job.Snapshot.RecordName,
+                            requestedDomains = selectiveDomains
+                                .OrderBy(static d => d, StringComparer.Ordinal)
+                                .ToList(),
+                            domainsInSnapshot = keptDomains
+                                .OrderBy(static d => d, StringComparer.Ordinal)
+                                .ToList(),
+                            fileListsKept = flAssets.Count,
+                            fileListsTotal = flBeforeFilter,
+                        },
+                        new JsonSerializerOptions { WriteIndented = true }),
+                    ct).ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                log?.Report($"  selective_download.json not written: {ex.Message}");
+            }
+        }
 
         // Totale barre UI = solo file destinati a Backup/ (path regolari con contenuto).
         // Mai i fileList (FL:), né il conteggio grezzo di tutti gli asset CK.
@@ -789,7 +891,7 @@ public sealed class BackupDownloadService
             using var finalizeGate = new SemaphoreSlim(1, 1);
             var domainsActive = 0;
 
-            var declared = SumDomainInventory(enFetch);
+            var declared = SumDomainInventory(enFetch, selectiveDomains);
             // Denominatore UI = MMCS Asset dello snapshot (Domain inventory), non n° di FL.
             // Cresce solo se i flist pianificano più path di quanto dichiarato.
             catalogAssets = declared.Assets > 0 ? declared.Assets : 0;
@@ -2909,7 +3011,7 @@ public sealed class BackupDownloadService
             }
 
             var manifestRebuild = await ManifestFromFileListBuilder.RebuildAsync(
-                workDir, domainBySig, log, ct, cleanDir).ConfigureAwait(false);
+                workDir, domainBySig, log, ct, cleanDir, selectiveDomains).ConfigureAwait(false);
             // #region agent log
             AgentCountAlways("manifest_rebuild_done", new
             {
@@ -4414,8 +4516,10 @@ public sealed class BackupDownloadService
         Directory.CreateDirectory(cleanDir);
 
         // Catena incrementale → vista full (file invariati dagli snapshot più vecchi).
+        // Download selettivo: dai prior si aggiungono solo i domini scelti.
         var merge = await IncrementalSnapshotFullMaterializer.MaterializeAsync(
-            cleanDir, deviceDirectory: null, log, ct).ConfigureAwait(false);
+            cleanDir, deviceDirectory: null, log, ct,
+            BackupDomainFilter.Normalize(job.DomainFilter)).ConfigureAwait(false);
         var isFullBackup = merge.PriorsScanned > 0
                            || merge.AddedFromPriors > 0
                            || merge.FilledHoles > 0;
@@ -9431,13 +9535,17 @@ public sealed class BackupDownloadService
     private readonly record struct DomainInventoryTotals(
         int Files, int Directories, int Assets, int EmptyFiles, int Symlinks);
 
-    private static DomainInventoryTotals SumDomainInventory(EnFetchResult? enFetch)
+    private static DomainInventoryTotals SumDomainInventory(
+        EnFetchResult? enFetch,
+        IReadOnlySet<string>? domainFilter = null)
     {
         if (enFetch?.DomainRecords is not { Count: > 0 } domains)
             return default;
         long files = 0, dirs = 0, assets = 0, empty = 0, links = 0;
         foreach (var d in domains)
         {
+            if (!BackupDomainFilter.Matches(domainFilter, d.DomainName))
+                continue;
             files += d.CumulativeFileCount;
             dirs += d.CumulativeDirectoryCount;
             assets += d.CumulativeAssetCount;
@@ -9447,6 +9555,27 @@ public sealed class BackupDownloadService
 
         static int Cap(long n) => n > int.MaxValue ? int.MaxValue : (int)n;
         return new DomainInventoryTotals(Cap(files), Cap(dirs), Cap(assets), Cap(empty), Cap(links));
+    }
+
+    /// <summary>
+    /// Dominio di un asset <c>FL:</c>: campo Domain (da N:) oppure firma fileList → dominio.
+    /// </summary>
+    private static string? ResolveFileListDomain(
+        BackupAsset flAsset,
+        IReadOnlyDictionary<string, string> domainBySig)
+    {
+        if (!string.IsNullOrWhiteSpace(flAsset.Domain))
+            return flAsset.Domain;
+
+        var key = flAsset.RecordName.StartsWith("FL:", StringComparison.Ordinal)
+            ? flAsset.RecordName["FL:".Length..]
+            : flAsset.RecordName;
+        if (domainBySig.TryGetValue(key, out var bySig))
+            return bySig;
+        if (flAsset.AssetSignature is { Length: > 0 } sig
+            && domainBySig.TryGetValue(Convert.ToHexString(sig), out var byAssetSig))
+            return byAssetSig;
+        return null;
     }
 
     private static Dictionary<string, string> BuildDomainByFileListSignature(EnFetchResult? enFetch)

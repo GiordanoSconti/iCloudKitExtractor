@@ -273,6 +273,20 @@ public sealed class DownloadJob
     public bool ManifestOnly { get; init; }
     /// <summary>Etichetta UI catena, es. <c>2/5 · 2024-03-01 · A1B2C3D4</c>.</summary>
     public string? ChainLabel { get; init; }
+    /// <summary>
+    /// Download selettivo: nomi dominio completi (es. <c>AppDomain-com.example.app</c>,
+    /// <c>AppDomainGroup-group.com.example</c>). Null o vuoto = tutti i domini.
+    /// Solo catalogo moderno (<c>:CN:</c>, un fileList per dominio): i fileList dei
+    /// domini esclusi non vengono scaricati, quindi nemmeno i loro Ford/chunk.
+    /// </summary>
+    public IReadOnlySet<string>? DomainFilter { get; init; }
+    /// <summary>
+    /// Se true, si ferma dopo i record <c>N:</c> e riempie <see cref="DiscoveredDomains"/>
+    /// (nessun fileList, nessun file, nessun sidecar).
+    /// </summary>
+    public bool DomainScanOnly { get; init; }
+    /// <summary>Esito di <see cref="DomainScanOnly"/>: domini dello snapshot.</summary>
+    public List<BackupDomainInfo> DiscoveredDomains { get; } = new();
 }
 
 public sealed class DownloadProgressReport

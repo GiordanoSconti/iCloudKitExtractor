@@ -6565,6 +6565,7 @@ public partial class MainWindow : Window
     private void DevicesGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         BindSnapshotsForSelectedDevice();
+        ResetAppSelectionIfDeviceChanged();
     }
 
     private void SnapshotsGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -6606,6 +6607,8 @@ public partial class MainWindow : Window
         DownloadButton.IsEnabled = !_backupListBusy
             && _backupPropertiesReady
             && SnapshotsGrid.SelectedItem is BackupSnapshot;
+        if (SelectAppsButton is not null)
+            SelectAppsButton.IsEnabled = DownloadButton.IsEnabled && !_downloadBusy;
     }
 
     /// <summary>
@@ -7189,6 +7192,8 @@ public partial class MainWindow : Window
         {
             _downloadBusy = true;
             DownloadButton.IsEnabled = false;
+            if (SelectAppsButton is not null)
+                SelectAppsButton.IsEnabled = false;
             DownloadProgressBar.Value = 0;
             DownloadFilesProgressBar.Value = 0;
             DecryptFilesProgressBar.Value = 0;
@@ -7226,6 +7231,13 @@ public partial class MainWindow : Window
             WireOrchestratorCallbacks(Orchestrator);
             var maxAssets = int.TryParse(MaxAssetsTextBox.Text.Trim(), out var max) && max > 0 ? max : (int?)null;
             var manifestOnly = ManifestOnlyCheckBox.IsChecked == true;
+            // Download selettivo: stessi domini per ogni snapshot della catena (null = tutti).
+            var appDomainFilter = ResolveAppDomainFilterFor(device);
+            if (appDomainFilter is not null)
+                AppendDownloadLog(
+                    $"Selective download: {appDomainFilter.Count:N0} domains — " +
+                    string.Join(", ", appDomainFilter.OrderBy(static d => d, StringComparer.Ordinal).Take(8)) +
+                    (appDomainFilter.Count > 8 ? ", …" : ""));
 
             // KeySet PCS: una sola volta per tutta la catena.
             var firstOut = IkeBackupOutputPaths.ResolveSnapshotDirectory(
@@ -7376,6 +7388,7 @@ public partial class MainWindow : Window
                                 MaxAssets = maxAssets,
                                 EnableEscrowRecover = false,
                                 ManifestOnly = manifestOnly,
+                                DomainFilter = appDomainFilter,
                                 ChainLabel =
                                     $"{i + 1}/{snapshotsToDownload.Count} · {snap.DateLabel} · {snap.ShortUuid}",
                             },
