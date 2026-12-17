@@ -148,6 +148,25 @@ Same account conditions where **Elcomsoft 11.0.5** returned *Access Denied* with
 
 ---
 
+## Suggested tools
+
+### LEXIS — preferred tool for analysing the downloaded backup
+
+**[LEXIS](https://github.com/G33KF/LEXIS)** is the preferred tool for the complete analysis of a backup downloaded with iCloudKit Extractor — the whole snapshot chain or a single snapshot.
+
+Every snapshot IKE downloads ends up in a `Backup/` folder in iTunes/Finder layout (`Manifest.db`, `xx/fileID` files, `Info.plist` / `Status.plist` / `Manifest.plist`). Open that folder in LEXIS as an iTunes/Finder backup and you get:
+
+- a Windows GUI on top of **iLEAPP** (and ALEAPP for Android), with search, correlation and tagging across artifacts and devices;
+- chats, timeline, map and media gallery views;
+- a file browser with SQLite and plist readers for the raw backup content;
+- SHA-256 manifests and signed portable cases for hand-over.
+
+LEXIS runs on Windows 10/11 x64 as a portable executable; see its repository for downloads and requirements.
+
+> **The one tool this project is tested with.** LEXIS, from the official repository linked above, is the real and only analysis tool used to check IKE output, and it is the only version this project is tested against. Other viewers, forks or repackaged builds may open the same backups, but they are not tested here.
+
+---
+
 ## EscrowProxy doors: PCS Keybag vs iCDP vs Recovery Key
 
 EscrowProxy is a **shared transport**, not a single unlock. The label and SRP secret decide what you get — and whether you enter Octagon at all.
