@@ -27,13 +27,13 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT" />
   <a href="https://doi.org/10.5281/zenodo.24323720"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24323720.svg" alt="DOI 10.5281/zenodo.24323720" /></a>
-  <a href="https://www.icloudkitextractor.eu"><img src="https://img.shields.io/badge/Anisette%20preview-ONLINE%20%7C%20open%20access-brightgreen" alt="Anisette preview ONLINE open access" /></a>
+  <a href="https://www.icloudkitextractor.eu"><img src="https://img.shields.io/badge/Anisette%20preview-OFFLINE-lightgrey" alt="Anisette preview OFFLINE" /></a>
 </p>
 
 > [!IMPORTANT]
-> **Anisette preview — ONLINE (open access)** · [https://www.icloudkitextractor.eu](https://www.icloudkitextractor.eu)  
-> Access is **open to everyone** with **no VPN / institutional / allowlist restrictions** at this time.  
-> Leave the IKE **License** field empty on first connect to receive a Package-C license once.  
+> **Anisette preview — OFFLINE** · [https://www.icloudkitextractor.eu](https://www.icloudkitextractor.eu)  
+> The public preview endpoint is **currently offline** (since 17 Dec 2026). Use a **self-hosted Anisette** in the meantime — see [Quick start](#quick-start) and [How to Build](#how-to-build).  
+> When it is back: access is **open to everyone** with **no VPN / institutional / allowlist restrictions**; leave the IKE **License** field empty on first connect to receive a Package-C license once.  
 > **Multi-server:** the preview runs on **multiple Tunnel replicas** (license rows sync through a Cloudflare Worker hub so any origin can validate your Package-C Bearer).  
 > If the preview is **abused**, the previous controls (VPN / institutional consent, allowlists, and related gates) will be **re-enabled**. Details: [Preview access](#preview-access-to-anisette-server).
 
@@ -310,10 +310,11 @@ Temporary public preview endpoint (leave the IKE **License** field empty on firs
 
 **https://www.icloudkitextractor.eu**
 
-> **Status — ONLINE, open access (15 Nov 2026).** Access is **free for everyone** with **no active restrictions** (no VPN / institutional consent gate, no commercial-VPN block, no allowlist requirement). Published via **Cloudflare Tunnel** with **multiple origin replicas** (see below). Prefer self-host or contact for access if the preview is temporarily down.  
+> **Status — OFFLINE (17 Dec 2026).** The preview endpoint is **currently not reachable**. Self-host Anisette (see below) or contact me for access until it is back.  
+> When online, access is **free for everyone** with **no active restrictions** (no VPN / institutional consent gate, no commercial-VPN block, no allowlist requirement), published via **Cloudflare Tunnel** with **multiple origin replicas** (see below).  
 > If the endpoint is **misused or abused**, the previous restrictions will be **brought back** without further notice.
 
-> **Multi-server (Nov 2026).** The same public hostname can be served by more than one lab machine behind Cloudflare. Package-C licenses are synchronized through a small **Cloudflare Worker + KV** hub so a Bearer issued on one replica validates on the others. On **11 November 2026**, short-lived connection or `license_id not registered` errors may have occurred while that work was deploying — **the service is fully operational again**.
+> **Multi-server (Nov 2026).** The same public hostname can be served by more than one lab machine behind Cloudflare. Package-C licenses are synchronized through a small **Cloudflare Worker + KV** hub so a Bearer issued on one replica validates on the others. On **11 November 2026**, short-lived connection or `license_id not registered` errors may have occurred while that work was deploying; that incident was resolved (current availability: see **Status** above).
 
 #### How the preview is published (Cloudflare Tunnel)
 
@@ -334,7 +335,7 @@ Self-host tip (same pattern as the preview): keep Anisette on local HTTP, point 
 
 > **Disclaimer — licensing telemetry & acceptable use**  
 > To issue and bind temporary licenses on **my** preview server, the remote client **IP address** and other request-linked identifiers (machine fingerprint headers used by Package-C) are collected so the license stays tied to that connection profile. I may **revoke** a license if the preview service is abused for unauthorized or non-consensual attacks. This software is made available for **ethical and forensic** use only.  
-> Access is currently **unrestricted**. If the preview is exploited or used in bad faith, I will **re-enable** the previous controls (VPN / institutional consent, allowlists, and related gates) and, if needed, **stop offering** preview access through my Anisette endpoint.  
+> When the preview is online, access is **unrestricted**. If the preview is exploited or used in bad faith, I will **re-enable** the previous controls (VPN / institutional consent, allowlists, and related gates) and, if needed, **stop offering** preview access through my Anisette endpoint.  
 > I hope there are still people in the world with a sound intellect.
 
 Want longer-term or private access? Contact: [giordano.sconti@gruppoinformaticiforensi.it](mailto:giordano.sconti@gruppoinformaticiforensi.it) · [giordano.sconti@gmail.com](mailto:giordano.sconti@gmail.com). Prefer hosting your own stack: [docs/ANISETTE_LICENSED.md](docs/ANISETTE_LICENSED.md) (Desktop middleware / Licensed default is plain **HTTP** `:6971`; optional HTTPS via `https://…` listen URLs or `ANISETTE_TLS_ENABLE=1`).
